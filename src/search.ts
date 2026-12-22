@@ -216,6 +216,7 @@ export async function googleSearch(
           "--metrics-recording-only",
         ],
         ignoreDefaultArgs: ["--enable-automation"],
+        executablePath: "/usr/bin/chromium",
       });
 
       logger.info("浏览器已成功启动!");
@@ -299,8 +300,8 @@ export async function googleSearch(
       // @ts-ignore - 忽略 chrome 属性不存在的错误
       window.chrome = {
         runtime: {},
-        loadTimes: function () {},
-        csi: function () {},
+        loadTimes: function () { },
+        csi: function () { },
         app: {},
       };
 
@@ -352,7 +353,7 @@ export async function googleSearch(
       let response: Response | null = null;
       let retryCount = 0;
       const maxRetries = 3;
-      
+
       while (retryCount < maxRetries) {
         try {
           // 访问Google搜索页面
@@ -360,25 +361,25 @@ export async function googleSearch(
             timeout: timeout * 2, // 增加超时时间
             waitUntil: "domcontentloaded", // 改用 domcontentloaded 而不是 networkidle
           });
-          
+
           // 如果成功加载页面，跳出循环
           if (response && response.ok()) {
             logger.info("页面加载成功");
             break;
           }
-          
-          logger.warn({ 
-            status: response?.status(), 
+
+          logger.warn({
+            status: response?.status(),
             url: response?.url(),
             retry: retryCount + 1
           }, "页面加载不成功，准备重试");
-          
+
           // 等待一段时间后重试
           await page.waitForTimeout(2000);
           retryCount++;
         } catch (error) {
           logger.error({ error: error instanceof Error ? error.message : String(error), retry: retryCount + 1 }, "页面加载出错");
-          
+
           // 等待一段时间后重试
           await page.waitForTimeout(2000);
           retryCount++;
@@ -387,6 +388,8 @@ export async function googleSearch(
 
       // 如果所有重试都失败，抛出错误
       if (retryCount >= maxRetries && (!response || !response.ok())) {
+        console.error("URL:", page.url());
+        await page.screenshot({ path: "/tmp/debug.png", fullPage: true });
         throw new Error(`无法加载Google搜索页面，已重试${maxRetries}次`);
       }
 
@@ -427,7 +430,7 @@ export async function googleSearch(
 
       // 检查URL是否已经包含搜索查询
       const isSearchResultPage = currentUrl.includes("/search") && currentUrl.includes("q=");
-      
+
       // 如果已经是搜索结果页面，跳过输入搜索关键词的步骤
       if (isSearchResultPage) {
         logger.info({ currentUrl }, "已经在搜索结果页面，跳过输入搜索关键词的步骤");
@@ -479,24 +482,24 @@ export async function googleSearch(
         if (!searchInput) {
           // 分析页面内容
           logger.info("分析页面内容以查找问题...");
-          
+
           // 获取页面标题
           const title = await page.title();
           logger.info({ title }, "页面标题");
-          
+
           // 检查页面是否包含特定文本
           const pageContent = await page.content();
           const containsRecaptcha = pageContent.includes("recaptcha") || pageContent.includes("captcha");
           const containsRobot = pageContent.includes("robot") || pageContent.includes("automated");
           const containsError = pageContent.includes("error") || pageContent.includes("sorry");
-          
-          logger.info({ 
-            containsRecaptcha, 
-            containsRobot, 
+
+          logger.info({
+            containsRecaptcha,
+            containsRobot,
             containsError,
             url: page.url()
           }, "页面内容分析");
-          
+
           // 获取所有可见的输入元素
           const inputElements = await page.$$eval('input, textarea', elements => {
             return elements.map(el => ({
@@ -508,7 +511,7 @@ export async function googleSearch(
               visible: (el as HTMLElement).offsetWidth > 0 && (el as HTMLElement).offsetHeight > 0
             }));
           });
-          
+
           logger.info({ inputElements }, "页面上的输入元素");
 
           // 保存页面截图以便调试
@@ -519,7 +522,7 @@ export async function googleSearch(
           } catch (screenshotError) {
             logger.error({ error: screenshotError }, "保存截图失败");
           }
-          
+
           // 保存页面HTML以便调试
           const htmlPath = path.join(os.tmpdir(), `google-search-error-${Date.now()}.html`);
           try {
@@ -529,7 +532,7 @@ export async function googleSearch(
           } catch (htmlError) {
             logger.error({ error: htmlError }, "保存HTML失败");
           }
-          
+
           logger.error("无法找到搜索框");
           throw new Error("无法找到搜索框");
         }
@@ -554,8 +557,8 @@ export async function googleSearch(
 
       // 等待搜索结果加载
       try {
-        await page.waitForSelector("#search, #rso, .g, [data-sokoban-container], div[role='main']", { 
-          timeout: timeout / 2 
+        await page.waitForSelector("#search, #rso, .g, [data-sokoban-container], div[role='main']", {
+          timeout: timeout / 2
         });
         logger.info("搜索结果已加载");
       } catch (error) {
@@ -570,27 +573,35 @@ export async function googleSearch(
 
       // 提取搜索结果
       const results = await page.$$eval(
-        ".g, [data-sokoban-container] > div",
-        (elements, maxResults) => {
-          return elements
-            .slice(0, maxResults)
-            .map((el) => {
-              const titleElement = el.querySelector("h3");
-              const linkElement = el.querySelector("a");
-              const snippetElement = el.querySelector(".VwiC3b, [data-sncf='1']");
+        "#rso a:has(h3), #search a:has(h3)",
+        (links, maxResults) => {
+          const seen = new Set<string>();
+          const items: { title: string; link: string; snippet: string }[] = [];
 
-              return {
-                title: titleElement ? titleElement.textContent || "" : "",
-                link: linkElement && linkElement instanceof HTMLAnchorElement
-                  ? linkElement.href
-                  : "",
-                snippet: snippetElement ? snippetElement.textContent || "" : "",
-              };
-            })
-            .filter((item) => item.title && item.link); // 过滤掉空结果
+          for (const a of links) {
+            if (!(a instanceof HTMLAnchorElement)) continue;
+            const link = a.href;
+            const h3 = a.querySelector("h3");
+            const title = h3?.textContent?.trim() || "";
+            if (!title || !link || seen.has(link)) continue;
+            seen.add(link);
+
+            const container = a.closest("[data-hveid], .MjjYud, .g");
+            const snippetEl = container?.querySelector(".VwiC3b, [data-sncf='1']");
+            const snippet = snippetEl?.textContent?.trim() || "";
+
+            items.push({ title, link, snippet });
+            if (items.length >= maxResults) break;
+          }
+          return items;
         },
         limit
       );
+
+      if (results.length === 0) {
+        console.error("EMPTY RESULTS - URL:", page.url());
+        await page.screenshot({ path: "/tmp/debug-empty.png", fullPage: true });
+      }
 
       logger.info({ count: results.length }, "成功获取到搜索结果");
 
@@ -607,14 +618,14 @@ export async function googleSearch(
 
           // 保存状态
           await context.storageState({ path: stateFilePath });
-          
+
           // 保存指纹配置
           fs.writeFileSync(
             fingerprintFilePath,
             JSON.stringify(savedState, null, 2),
             "utf8"
           );
-          
+
           logger.info("浏览器状态和指纹配置已保存");
         }
       } catch (error) {
