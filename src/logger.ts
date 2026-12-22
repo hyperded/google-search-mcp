@@ -21,6 +21,7 @@ const logger = pino({
         target: "pino-pretty",
         level: "info",
         options: {
+          destination: 2,
           colorize: true,
           translateTime: "SYS:yyyy-mm-dd HH:MM:ss",
           ignore: "pid,hostname",
